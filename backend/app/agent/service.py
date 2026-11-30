@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.context import agent_db, agent_visitor_hash
 from app.agent.events import AgentEvent
 from app.agent.runtime import AgentEngine
 from app.agent.streaming import process_agent_stream
@@ -207,6 +208,9 @@ async def stream_conversation_message(
     await db.commit()
 
     session = restore_session(conversation)
+    # Inject per-request context so meeting tools can access the DB and visitor identity
+    agent_db.set(db)
+    agent_visitor_hash.set(visitor_hash)
     text_parts: list[str] = []
     response_characters = 0
     citations: list[dict[str, object]] = []

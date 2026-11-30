@@ -1,6 +1,6 @@
 import { getClientIp, isSameOrigin, noStoreJson, readJsonBody } from "@/lib/http";
 import { agentMessageSchema, sessionIdSchema } from "@/lib/validation";
-import { AgentProxyError, getSession, maybeSignNewVisitor, streamAgentResponse } from "@/server/agent";
+import { AgentProxyError, callAgent } from "@/server/agent";
 import { consumeRateLimit } from "@/server/rate-limit";
 
 export const dynamic = "force-dynamic";
@@ -20,36 +20,15 @@ export async function POST(request: Request, context: RouteContext) {
   if (!parsed.success) {
     return noStoreJson({ error: "Enter a message between 1 and 4,000 characters." }, { status: 400 });
   }
-
   try {
-    try {
-      const rateLimit = await consumeRateLimit(`agent-message:${getClientIp(request)}`, 30, 3600);
-      if (!rateLimit.allowed) {
-        return noStoreJson(
-          { error: "Too many messages. Please try again later." },
-          { status: 429 },
-        );
-      }
-    } catch {
-      // Rate limit DB unavailable — fail open so the agent still works.
+    const rateLimit = await consumeRateLimit(`agent-message:${getClientIp(request)}`, 30, 3600);
+    if (!rateLimit.allowed) {
+      return noStoreJson({ error: "Too many messages. Please try again later." }, { status: 429 });
     }
-
-    const { key } = maybeSignNewVisitor(request);
-    const session = getSession(sessionId, key);
-    if (!session) {
-      return noStoreJson({ error: "Conversation not found." }, { status: 404 });
-    }
-
-    const responseStream = await streamAgentResponse(session, parsed.data.content);
-
-    return new Response(responseStream, {
-      status: 200,
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-store",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no",
-      },
+    return await callAgent(request, `/api/agent/sessions/${sessionId}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(parsed.data),
     });
   } catch (error) {
     if (error instanceof AgentProxyError) {

@@ -1,5 +1,5 @@
 import { isSameOrigin, noStoreJson } from "@/lib/http";
-import { getAgentHealth } from "@/server/agent";
+import { AgentProxyError, callAgent } from "@/server/agent";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -11,5 +11,12 @@ export async function GET(request: Request) {
   ) {
     return noStoreJson({ error: "Invalid request origin." }, { status: 403 });
   }
-  return noStoreJson(getAgentHealth());
+  try {
+    return await callAgent(request, "/api/agent/health");
+  } catch (error) {
+    if (error instanceof AgentProxyError) {
+      return noStoreJson({ error: error.message }, { status: error.status });
+    }
+    return noStoreJson({ error: "Assistant status is unavailable." }, { status: 503 });
+  }
 }

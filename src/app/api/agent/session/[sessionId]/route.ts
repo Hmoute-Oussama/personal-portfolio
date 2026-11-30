@@ -1,6 +1,6 @@
 import { isSameOrigin, noStoreJson } from "@/lib/http";
 import { sessionIdSchema } from "@/lib/validation";
-import { deleteSession, getSession, maybeSignNewVisitor } from "@/server/agent";
+import { AgentProxyError, callAgent } from "@/server/agent";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -18,12 +18,14 @@ export async function GET(request: Request, context: RouteContext) {
   if (!sessionIdSchema.safeParse(sessionId).success) {
     return noStoreJson({ error: "Invalid conversation." }, { status: 400 });
   }
-  const { key } = maybeSignNewVisitor(request);
-  const session = getSession(sessionId, key);
-  if (!session) {
-    return noStoreJson({ error: "Conversation not found." }, { status: 404 });
+  try {
+    return await callAgent(request, `/api/agent/sessions/${sessionId}`);
+  } catch (error) {
+    if (error instanceof AgentProxyError) {
+      return noStoreJson({ error: error.message }, { status: error.status });
+    }
+    return noStoreJson({ error: "The conversation could not be loaded." }, { status: 503 });
   }
-  return noStoreJson(session);
 }
 
 export async function DELETE(request: Request, context: RouteContext) {
@@ -34,7 +36,12 @@ export async function DELETE(request: Request, context: RouteContext) {
   if (!sessionIdSchema.safeParse(sessionId).success) {
     return noStoreJson({ error: "Invalid conversation." }, { status: 400 });
   }
-  const { key } = maybeSignNewVisitor(request);
-  deleteSession(sessionId, key);
-  return noStoreJson({ ok: true });
+  try {
+    return await callAgent(request, `/api/agent/sessions/${sessionId}`, { method: "DELETE" });
+  } catch (error) {
+    if (error instanceof AgentProxyError) {
+      return noStoreJson({ error: error.message }, { status: error.status });
+    }
+    return noStoreJson({ error: "The conversation could not be deleted." }, { status: 503 });
+  }
 }
