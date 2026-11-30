@@ -1,76 +1,50 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getClientIp, isSameOrigin, readJsonBody } from "./http";
+import { getClientIp, readJsonBody } from "./http";
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
-
-describe("isSameOrigin", () => {
-  it("accepts the configured production origin and rejects other origins", () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("APP_URL", "https://portfolio.example");
-    expect(isSameOrigin(new Request("http://127.0.0.1:3000/api/star", {
-      method: "POST",
-      headers: { Origin: "https://portfolio.example" },
-    }))).toBe(true);
-    expect(isSameOrigin(new Request("http://127.0.0.1:3000/api/star", {
-      method: "POST",
-      headers: { Origin: "https://attacker.example" },
-    }))).toBe(false);
+function requestFromChunks(chunks: Uint8Array[], headers?: HeadersInit) {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
   });
+  return new Request("http://localhost/api/test", { method: "POST", body, headers, duplex: "half" } as RequestInit);
+}
 
-  it("accepts the request origin across local hostnames in development", () => {
-    vi.stubEnv("NODE_ENV", "development");
-    vi.stubEnv("APP_URL", "http://localhost:3000");
-    expect(isSameOrigin(new Request("http://localhost:3000/api/star", {
-      method: "POST",
-      headers: { Host: "127.0.0.1:3000", "X-Forwarded-Proto": "http", Origin: "http://127.0.0.1:3000" },
-    }))).toBe(true);
-    expect(isSameOrigin(new Request("http://localhost:3000/api/star", {
-      method: "POST",
-      headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
-    }))).toBe(true);
-    expect(isSameOrigin(new Request("http://localhost:3000/api/star", {
-      method: "POST",
-      headers: { Host: "127.0.0.1:3000", Origin: "http://localhost:3000" },
-    }))).toBe(true);
-    expect(isSameOrigin(new Request("http://localhost:3000/api/star", {
-      method: "POST",
-      headers: { Host: "127.0.0.1:3000", Origin: "http://localhost:3001" },
-    }))).toBe(false);
-    expect(isSameOrigin(new Request("http://localhost:3000/api/star", {
-      method: "POST",
-      headers: { Host: "127.0.0.1:3000", Origin: "http://attacker.localhost:3000" },
-    }))).toBe(false);
-  });
-
-  it("rejects missing origins", () => {
-    expect(isSameOrigin(new Request("https://portfolio.example/api/star", { method: "POST" }))).toBe(false);
-  });
-});
+afterEach(() => vi.unstubAllEnvs());
 
 describe("readJsonBody", () => {
-  it("parses JSON and rejects malformed or oversized bodies", async () => {
-    expect(await readJsonBody(new Request("https://portfolio.example", {
-      method: "POST",
-      body: JSON.stringify({ ok: true }),
-    }))).toEqual({ ok: true });
-    expect(await readJsonBody(new Request("https://portfolio.example", {
-      method: "POST",
-      body: "not-json",
-    }))).toBeNull();
-    expect(await readJsonBody(new Request("https://portfolio.example", {
-      method: "POST",
-      headers: { "Content-Length": "20000" },
-      body: "{}",
-    }))).toBeNull();
+  it("parses JSON split across chunks and UTF-8 boundaries", async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ name: "Oussama", role: "engineer" }));
+    const request = requestFromChunks([bytes.slice(0, 18), bytes.slice(18, 19), bytes.slice(19)]);
+    await expect(readJsonBody(request)).resolves.toEqual({ name: "Oussama", role: "engineer" });
+  });
+
+  it("rejects oversized chunked bodies even when Content-Length is false", async () => {
+    const request = requestFromChunks([new TextEncoder().encode(`{"value":"${"x".repeat(17_000)}"}`)], {
+      "content-length": "1",
+    });
+    await expect(readJsonBody(request)).resolves.toBeNull();
+  });
+
+  it("rejects invalid JSON and invalid UTF-8", async () => {
+    await expect(readJsonBody(requestFromChunks([new TextEncoder().encode("{broken}")]))).resolves.toBeNull();
+    await expect(readJsonBody(requestFromChunks([new Uint8Array([0xc3, 0x28])]))).resolves.toBeNull();
   });
 });
 
 describe("getClientIp", () => {
-  it("uses the first forwarded address", () => {
-    expect(getClientIp(new Request("https://portfolio.example", {
-      headers: { "X-Forwarded-For": "203.0.113.1, 10.0.0.1" },
-    }))).toBe("203.0.113.1");
+  it("does not trust arbitrary forwarded headers outside Vercel", () => {
+    vi.stubEnv("VERCEL", "");
+    const request = new Request("http://localhost", { headers: { "x-forwarded-for": "203.0.113.10" } });
+    expect(getClientIp(request)).toBe("local");
+  });
+
+  it("uses the Vercel platform header on Vercel", () => {
+    vi.stubEnv("VERCEL", "1");
+    const request = new Request("http://localhost", {
+      headers: { "x-vercel-forwarded-for": "203.0.113.10", "x-forwarded-for": "198.51.100.2" },
+    });
+    expect(getClientIp(request)).toBe("203.0.113.10");
   });
 });

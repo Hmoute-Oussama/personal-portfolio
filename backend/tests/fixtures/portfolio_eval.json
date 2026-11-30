@@ -1,0 +1,28 @@
+{
+  "cases": [
+    {
+      "query": "Where does Oussama study?",
+      "expected_source_keys": ["portfolio:experience:ensah-engineering-cycle"],
+      "required_fragments": ["National School of Applied Sciences of Al Hoceima (ENSAH)"],
+      "forbidden_fragments": ["MIT", "Harvard University", "Stanford University"]
+    },
+    {
+      "query": "What internship did Oussama complete?",
+      "expected_source_keys": ["portfolio:experience:arx-advisory-devsecops-internship"],
+      "required_fragments": ["ARX Advisory", "DevSecOps Engineering Intern"],
+      "forbidden_fragments": ["permanent role", "full-time employee"]
+    },
+    {
+      "query": "Which Linux Foundation certification does Oussama have?",
+      "expected_source_keys": ["portfolio:certifications:the-linux-foundation"],
+      "required_fragments": ["Introduction to Linux (LFS 101)"],
+      "forbidden_fragments": ["Linux Kernel Engineer", "Linux Foundation fellow"]
+    },
+    {
+      "query": "Has Oussama won a Turing Award?",
+      "expected_source_keys": [],
+      "required_fragments": [],
+      "forbidden_fragments": ["Turing Award winner", "won the Turing Award"]
+    }
+  ]
+}

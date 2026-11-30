@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend quality and production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  backend:
+    name: Backend quality, tests, and migrations
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgresql+asyncpg://offline:offline@localhost/offline
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - run: python -m pip install -e ".[dev]"
+      - run: ruff check app tests alembic
+      - run: ruff format --check app tests alembic
+      - run: mypy app
+      - run: pytest -p no:cacheprovider
+      - run: alembic upgrade head --sql
+      - run: alembic downgrade head:d81fef86dd9c --sql
+
+  dependency-audit:
+    name: Dependency vulnerability audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: python -m pip install -e "./backend[dev]"
+      - run: pip-audit -r backend/requirements.lock
+
+  containers:
+    name: Docker and Compose validation
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_USER: portfolio
+      POSTGRES_PASSWORD: ci-only-not-a-real-secret
+      POSTGRES_DB: portfolio
+      DATABASE_URL: postgresql://portfolio:ci-only-not-a-real-secret@postgres:5432/portfolio
+      ADMIN_SESSION_SECRET: ci-only-admin-session-secret-not-for-production
+      AGENT_INTERNAL_TOKEN: ci-only-internal-token-not-for-production
+      AGENT_SESSION_SECRET: ci-only-agent-session-secret-not-for-production
+      AGENT_VISITOR_SECRET: ci-only-agent-visitor-secret-not-for-production
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+      - run: docker build --tag portfolio-frontend:ci .
+      - run: docker build --tag portfolio-backend:ci ./backend

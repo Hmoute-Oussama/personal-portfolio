@@ -1,0 +1,16 @@
+node_modules
+.next
+.venv
+.git
+.env
+.env.*
+!.env.example
+coverage
+playwright-report
+test-results
+*.tsbuildinfo
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+backend/data/generated

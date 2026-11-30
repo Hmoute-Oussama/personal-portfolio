@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 
 export function getClientIp(request: Request) {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0]?.trim() || "unknown";
+  if (process.env.VERCEL) {
+    return request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() ||
+      request.headers.get("x-real-ip")?.trim() || "unknown";
   }
-  return request.headers.get("x-real-ip")?.trim() || "local";
+  return "local";
 }
 
 export function isSameOrigin(request: Request) {
@@ -35,16 +35,38 @@ export function isSameOrigin(request: Request) {
 }
 
 export async function readJsonBody(request: Request) {
+  const limit = 16_384;
   const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > 16_384) return null;
+  if (contentLength > limit || !request.body) return null;
 
-  const body = await request.text();
-  if (body.length > 16_384) return null;
-
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) return null;
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     return JSON.parse(body) as unknown;
   } catch {
     return null;
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // The stream may already be closed or cancelled by the client.
+    }
+    reader.releaseLock();
   }
 }
 
