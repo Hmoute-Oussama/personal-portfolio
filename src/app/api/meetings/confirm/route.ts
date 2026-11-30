@@ -1,7 +1,5 @@
-import { getClientIp, isSameOrigin, noStoreJson, readJsonBody } from "@/lib/http";
+import { isSameOrigin, noStoreJson, readJsonBody } from "@/lib/http";
 import { meetingConfirmSchema } from "@/lib/validation";
-import { AgentProxyError, callAgent } from "@/server/agent";
-import { consumeRateLimit } from "@/server/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -18,22 +16,8 @@ export async function POST(request: Request) {
     );
   }
 
-  try {
-    const rateLimit = await consumeRateLimit(`meeting-confirm:${getClientIp(request)}`, 10, 3600);
-    if (!rateLimit.allowed) {
-      return noStoreJson({ error: "Too many requests. Please try again later." }, { status: 429 });
-    }
-
-    return await callAgent(request, "/api/meetings/confirm", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(parsed.data),
-    });
-  } catch (error) {
-    if (error instanceof AgentProxyError) {
-      return noStoreJson({ error: error.message }, { status: error.status });
-    }
-    console.error("Meeting confirmation failed.", error instanceof Error ? error.name : "UnknownError");
-    return noStoreJson({ error: "The meeting confirmation could not be processed." }, { status: 503 });
-  }
+  return noStoreJson(
+    { error: "Meeting scheduling is not available yet." },
+    { status: 503 },
+  );
 }
